@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Секундомер</title>
+  <style>
+    :root {
+      --fg: #ffffff;
+      --bg: transparent;
+      --font: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+      --size: 12vw; /* масштабируемый размер для оверлея */
+      --weight: 800;
+      --align: center;
+      --shadow: 0 0 24px rgba(0,0,0,.55);
+      --pad: 16px;
+      --radius: 16px;
+      --accent: rgba(255,255,255,.08);
+      --btn-fg: #111;
+    }
+    html, body {
+      height: 100%;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font);
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+    }
+    .wrap {
+      display: grid;
+      gap: 12px;
+      width: 100vw;
+      height: 100vh;
+      grid-template-rows: 1fr auto;
+      align-items: center;
+      justify-items: center;
+      padding: var(--pad);
+      box-sizing: border-box;
+    }
+    #time {
+      font-variant-numeric: tabular-nums; /* ровные цифры */
+      letter-spacing: .02em;
+      font-size: var(--size);
+      font-weight: var(--weight);
+      text-align: var(--align);
+      text-shadow: var(--shadow);
+      line-height: 1;
+      user-select: none;
+      cursor: default;
+    }
+    .controls {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      padding: 8px 10px;
+      background: var(--accent);
+      border-radius: var(--radius);
+      box-shadow: 0 6px 24px rgba(0,0,0,.15);
+      backdrop-filter: blur(6px);
+    }
+    button {
+      font: 600 14px/1 var(--font);
+      padding: 10px 14px;
+      border: none;
+      border-radius: 12px;
+      background: #fff;
+      color: var(--btn-fg);
+      cursor: pointer;
+      transition: transform .05s ease, opacity .2s ease;
+      box-shadow: 0 2px 10px rgba(0,0,0,.15);
+    }
+    button:active { transform: translateY(1px) scale(.99); }
+    .muted { opacity: .7; }
+    .hidden { display: none !important; }
+    .badge {
+      font: 700 10px/1 var(--font);
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      padding: 6px 8px;
+      border-radius: 999px;
+      background: var(--accent);
+      position: fixed; top: 10px; left: 10px;
+      color: var(--fg);
+      opacity: .8;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="time" aria-live="polite" title="Пробел — старт/пауза, R — сброс"></div>
+    <div class="controls" id="controls">
+      <button id="start">Старт</button>
+      <button id="pause">Пауза</button>
+      <button id="reset" class="muted">Сброс</button>
+      <button id="lap" class="muted">Круг</button>
+      <button id="copy" class="muted" title="Скопировать время">Копировать</button>
+    </div>
+  </div>
+  <div id="modeBadge" class="badge hidden"></div>
+
+  <script>
+  // ======= ПАРАМЕТРЫ ИЗ URL =======
+  const q = new URLSearchParams(location.search);
+  const param = (key, def=null) => q.get(key) ?? def;
+  const bool = (key, def=false) => {
+    const v = q.get(key);
+    if (v === null) return def;
+    return ["1","true","yes","y","on"].includes(String(v).toLowerCase());
+  };
+
+  const config = {
+    mode: (param('mode','up').toLowerCase()==='down') ? 'down' : 'up',
+    durationSec: Math.max(0, parseFloat(param('duration')||'0')||0), // для отсчёта вниз
+    format: (param('format','mm:ss.ms')).toLowerCase(), // hh:mm:ss | mm:ss | mm:ss.ms | ss.ms
+    fg: param('color', getComputedStyle(document.documentElement).getPropertyValue('--fg').trim()),
+    bg: param('bg', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), // можно 'transparent'
+    size: param('size', getComputedStyle(document.documentElement).getPropertyValue('--size').trim()),
+    weight: param('weight', getComputedStyle(document.documentElement).getPropertyValue('--weight').trim()),
+    align: param('align', getComputedStyle(document.documentElement).getPropertyValue('--align').trim()),
+    shadow: bool('shadow', true),
+    controls: bool('controls', true),
+    autostart: bool('autostart', false),
+    beep: bool('beep', true),
+    title: param('title','Секундомер'),
+    googleFont: param('googleFont',''),
+    showBadge: bool('badge', false),
+  };
+
+  if (config.googleFont) {
+    const link = document.createElement('link');
+    const fam = encodeURIComponent(config.googleFont);
+    link.rel = 'stylesheet';
+    link.href = `https://fonts.googleapis.com/css2?family=${fam}:wght@400;600;800&display=swap`;
+    document.head.appendChild(link);
+    document.documentElement.style.setProperty('--font', `'${config.googleFont}', var(--font)`);
+  }
+
+  document.title = config.title;
+  document.documentElement.style.setProperty('--fg', config.fg);
+  document.documentElement.style.setProperty('--bg', config.bg);
+  document.documentElement.style.setProperty('--size', config.size);
+  document.documentElement.style.setProperty('--weight', config.weight);
+  document.documentElement.style.setProperty('--align', config.align);
+  document.documentElement.style.setProperty('--shadow', config.shadow ? '0 0 24px rgba(0,0,0,.55)' : 'none');
+
+  if (!config.controls) document.getElementById('controls').classList.add('hidden');
+
+  const badge = document.getElementById('modeBadge');
+  if (config.showBadge) {
+    badge.textContent = config.mode === 'down' ? 'Countdown' : 'Stopwatch';
+    badge.classList.remove('hidden');
+  }
+
+  // ======= ВСПОМОГАТЕЛЬНЫЕ =======
+  const elTime = document.getElementById('time');
+  const btnStart = document.getElementById('start');
+  const btnPause = document.getElementById('pause');
+  const btnReset = document.getElementById('reset');
+  const btnLap = document.getElementById('lap');
+  const btnCopy = document.getElementById('copy');
+
+  let rafId = null;
+  let running = false;
+  let startPerf = 0; // performance.now() в момент старта
+  let offsetMs = 0;  // накопленная пауза/продолжение
+  let lastDisplay = '';
+
+  // для обратного отсчёта
+  const totalMsDown = Math.round(config.durationSec * 1000);
+
+  function fmt(ms, format) {
+    ms = Math.max(0, ms);
+    const totalSeconds = Math.floor(ms/1000);
+    const hours = Math.floor(totalSeconds/3600);
+    const minutes = Math.floor((totalSeconds%3600)/60);
+    const seconds = totalSeconds%60;
+    const millis = ms % 1000;
+
+    const two = n => n.toString().padStart(2,'0');
+    const three = n => n.toString().padStart(3,'0');
+
+    switch(format) {
+      case 'hh:mm:ss':
+        return `${two(hours)}:${two(minutes)}:${two(seconds)}`;
+      case 'mm:ss':
+        return `${two(hours*60+minutes)}:${two(seconds)}`;
+      case 'ss.ms':
+        return `${hours*3600+minutes*60+seconds}.${Math.floor(millis/10).toString().padStart(2,'0')}`;
+      case 'mm:ss.ms':
+      default:
+        return `${two(hours*60+minutes)}:${two(seconds)}.${Math.floor(millis/10).toString().padStart(2,'0')}`;
+    }
+  }
+
+  function nowMs() { return performance.now(); }
+
+  function currentElapsedMs() {
+    if (!running) return offsetMs;
+    return offsetMs + (nowMs() - startPerf);
+  }
+
+  // WebAudio короткий бип
+  let beepNode = null, audioCtx = null;
+  function beep() {
+    if (!config.beep) return;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(880, audioCtx.currentTime);
+      g.gain.setValueAtTime(0.001, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.2, audioCtx.currentTime + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.22);
+      o.connect(g).connect(audioCtx.destination);
+      o.start();
+      o.stop(audioCtx.currentTime + 0.24);
+    } catch(e) { /* игнор */ }
+  }
+
+  function render() {
+    let display = '';
+    if (config.mode === 'up') {
+      display = fmt(currentElapsedMs(), config.format);
+    } else {
+      const left = totalMsDown - currentElapsedMs();
+      display = fmt(left, config.format);
+      if (left <= 0 && running) {
+        stop();
+        display = fmt(0, config.format);
+        beep();
+      }
+    }
+    if (display !== lastDisplay) {
+      elTime.textContent = display;
+      lastDisplay = display;
+    }
+    if (running) rafId = requestAnimationFrame(render);
+  }
+
+  function start() {
+    if (running) return;
+    running = true;
+    startPerf = nowMs();
+    rafId = requestAnimationFrame(render);
+  }
+
+  function pause() {
+    if (!running) return;
+    running = false;
+    cancelAnimationFrame(rafId);
+    offsetMs = currentElapsedMs();
+  }
+
+  function reset() {
+    running = false;
+    cancelAnimationFrame(rafId);
+    offsetMs = 0;
+    startPerf = nowMs();
+    lastDisplay = '';
+    render();
+  }
+
+  function stop() { // для конца обратного отсчёта
+    running = false;
+    cancelAnimationFrame(rafId);
+    offsetMs = totalMsDown;
+  }
+
+  // ======= ИНИЦИАЛИЗАЦИЯ =======
+  // первичный вывод
+  elTime.textContent = config.mode === 'down' ? fmt(totalMsDown, config.format) : fmt(0, config.format);
+
+  // обработчики
+  btnStart.addEventListener('click', start);
+  btnPause.addEventListener('click', pause);
+  btnReset.addEventListener('click', reset);
+  btnLap.addEventListener('click', () => {
+    const t = elTime.textContent.trim();
+    console.log('Lap:', t);
+    // короткий визуальный отклик
+    elTime.animate([{opacity:1},{opacity:.6},{opacity:1}], {duration:240});
+  });
+  btnCopy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(elTime.textContent.trim());
+      btnCopy.textContent = 'Скопировано!';
+      setTimeout(()=>btnCopy.textContent='Копировать', 900);
+    } catch(e) { /* ignore */ }
+  });
+
+  // горячие клавиши
+  window.addEventListener('keydown', (e) => {
+    if (['INPUT','TEXTAREA'].includes(document.activeElement.tagName)) return;
+    if (e.code === 'Space') { e.preventDefault(); running ? pause() : start(); }
+    if (e.code === 'KeyR') reset();
+    if (e.code === 'KeyS') start();
+    if (e.code === 'KeyP') pause();
+  });
+
+  if (config.autostart) {
+    // автозапуск после первого пользовательского взаимодействия нужен для звука в некоторых браузерах
+    const init = () => { start(); window.removeEventListener('pointerdown', init); };
+    if (config.beep) window.addEventListener('pointerdown', init);
+    else start();
+  }
+
+  // Клик по самому времени — старт/пауза
+  elTime.addEventListener('click', () => running ? pause() : start());
+
+  // Упрощение для «чистой» вставки: ?controls=0 — без панели, только цифры на прозрачном фоне
+  if (!config.controls) document.body.style.cursor = 'none';
+
+  // Коррекция DPI в OBS: выключаем сглаживание шрифтов, чтобы цифры были резкими
+  elTime.style.webkitFontSmoothing = 'antialiased';
+  elTime.style.mozOsxFontSmoothing = 'grayscale';
+  </script>
+</body>
+</html>
